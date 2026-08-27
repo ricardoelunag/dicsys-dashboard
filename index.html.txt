@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DICSYS Analytics - Interactive Sheet Dashboard</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        dicsys: {
+                            bg: '#0B0F19',
+                            card: '#161C2E',
+                            cardHover: '#1F2842',
+                            cyan: '#00E5FF',
+                            purple: '#7000FF',
+                            blue: '#2563EB',
+                            text: '#94A3B8',
+                            light: '#F8FAFC'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #0B0F19;
+            color: #F8FAFC;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        }
+        .glow-cyan {
+            box-shadow: 0 0 15px rgba(0, 229, 255, 0.2);
+        }
+        .glow-purple {
+            box-shadow: 0 0 15px rgba(112, 0, 255, 0.2);
+        }
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #161C2E;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #2563EB;
+            border-radius: 3px;
+        }
+        #map { height: 100%; min-height: 280px; border-radius: 0.5rem; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between">
+
+    <header class="bg-dicsys-card border-b border-gray-800 px-6 py-4 sticky top-0 z-50 shadow-lg">
+        <div class="flex flex-wrap justify-between items-center gap-4">
+            <div class="flex items-center space-x-3">
+                <div class="w-10 h-10 rounded-lg bg-gradient-to-tr from-dicsys-purple to-dicsys-cyan flex items-center justify-center font-bold text-white text-xl">
+                    D
+                </div>
+                <div>
+                    <h1 class="text-xl font-bold bg-gradient-to-r from-dicsys-cyan to-dicsys-purple bg-clip-text text-transparent">
+                        DICSYS Analytics Hub
+                    </h1>
+                    <p class="text-xs text-dicsys-text">Real-time Sheet Data Processor</p>
+                </div>
+            </div>
+
+            <div class="flex-1 max-w-2xl mx-4">
+                <div class="relative flex items-center">
+                    <input type="text" id="sheetUrl" 
+                        value="https://docs.google.com/spreadsheets/d/1FzArE9ORNPtnhDNZPYpJqWK1P36Aoth0zibzHiIWVyQ/edit?gid=0#gid=0"
+                        class="w-full bg-dicsys-bg text-sm text-gray-200 border border-gray-700 rounded-lg pl-4 pr-28 py-2 focus:outline-none focus:border-dicsys-cyan transition"
+                        placeholder="Pega la URL pública del Google Sheet...">
+                    <button onclick="loadSheetData()" 
+                        class="absolute right-1 px-4 py-1.5 bg-gradient-to-r from-dicsys-cyan to-dicsys-blue hover:opacity-90 text-black font-semibold text-xs rounded-md transition duration-200 flex items-center gap-2">
+                        <i class="fa-solid fa-rotate"></i> Cargar
+                    </button>
+                </div>
+            </div>
+
+            <div class="flex items-center space-x-4">
+                <label class="flex items-center cursor-pointer text-xs text-dicsys-text gap-2">
+                    <input type="checkbox" id="autoRefresh" onchange="toggleAutoRefresh()" class="form-checkbox text-dicsys-cyan rounded bg-dicsys-bg border-gray-700">
+                    <span>Auto-sync (10s)</span>
+                </label>
+                <div id="statusBadge" class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Listo
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="p-6 space-y-6 flex-grow">
+
+        <div id="filterBar" class="hidden bg-dicsys-card border border-dicsys-cyan/30 rounded-lg px-4 py-2 flex items-center justify-between text-sm">
+            <div class="flex items-center gap-2">
+                <i class="fa-solid fa-filter text-dicsys-cyan"></i>
+                <span class="text-dicsys-text">Filtro activo:</span>
+                <span id="filterLabel" class="font-semibold text-white bg-dicsys-purple/40 border border-dicsys-purple px-2 py-0.5 rounded text-xs"></span>
+            </div>
+            <button onclick="resetFilters()" class="text-xs text-dicsys-cyan hover:underline flex items-center gap-1">
+                <i class="fa-solid fa-xmark"></i> Limpiar Filtro
+            </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-dicsys-card border border-gray-800 p-5 rounded-xl glow-cyan flex items-center justify-between">
+                <div>
+                    <p class="text-xs font-medium text-dicsys-text uppercase tracking-wider">Total Ventas / Importe</p>
+                    <h3 id="kpiTotal" class="text-2xl font-bold text-white mt-1">$0.00</h3>
+                </div>
+                <div class="w-12 h-12 rounded-lg bg-dicsys-cyan/10 flex items-center justify-center text-dicsys-cyan text-xl">
+                    <i class="fa-solid fa-sack-dollar"></i>
+                </div>
+            </div>
+
+            <div class="bg-dicsys-card border border-gray-800 p-5 rounded-xl glow-purple flex items-center justify-between">
+                <div>
+                    <p class="text-xs font-medium text-dicsys-text uppercase tracking-wider">Registros Procesados</p>
+                    <h3 id="kpiCount" class="text-2xl font-bold text-white mt-1">0</h3>
+                </div>
+                <div class="w-12 h-12 rounded-lg bg-dicsys-purple/10 flex items-center justify-center text-dicsys-purple text-xl">
+                    <i class="fa-solid fa-list-check"></i>
+                </div>
+            </div>
+
+            <div class="bg-dicsys-card border border-gray-800 p-5 rounded-xl flex items-center justify-between">
+                <div>
+                    <p class="text-xs font-medium text-dicsys-text uppercase tracking-wider">Promedio por Registro</p>
+                    <h3 id="kpiAvg" class="text-2xl font-bold text-white mt-1">$0.00</h3>
+                </div>
+                <div class="w-12 h-12 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-400 text-xl">
+                    <i class="fa-solid fa-chart-line"></i>
+                </div>
+            </div>
+
+            <div class="bg-dicsys-card border border-gray-800 p-5 rounded-xl flex items-center justify-between">
+                <div>
+                    <p class="text-xs font-medium text-dicsys-text uppercase tracking-wider">Categorías Únicas</p>
+                    <h3 id="kpiCategories" class="text-2xl font-bold text-white mt-1">0</h3>
+                </div>
+                <div class="w-12 h-12 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400 text-xl">
+                    <i class="fa-solid fa-tags"></i>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="lg:col-span-2 bg-dicsys-card border border-gray-800 p-5 rounded-xl flex flex-col justify-between">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-base font-semibold text-white flex items-center gap-2">
+                        <i class="fa-solid fa-chart-column text-dicsys-cyan"></i> Métricas por Categoria / Dimensión
+                    </h2>
+                    <span class="text-xs text-dicsys-text">Haz clic en una barra para filtrar</span>
+                </div>
+                <div class="relative h-72 w-full">
+                    <canvas id="barChart"></canvas>
+                </div>
+            </div>
+
+            <div class="bg-dicsys-card border border-gray-800 p-5 rounded-xl flex flex-col justify-between">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-base font-semibold text-white flex items-center gap-2">
+                        <i class="fa-solid fa-chart-pie text-dicsys-purple"></i> Distribución Proporcional
+                    </h2>
+                </div>
+                <div class="relative h-72 w-full flex items-center justify-center">
+                    <canvas id="pieChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="lg:col-span-2 bg-dicsys-card border border-gray-800 p-5 rounded-xl flex flex-col">
+                <div class="flex justify-between items-center mb-3">
+                    <h2 class="text-base font-semibold text-white flex items-center gap-2">
+                        <i class="fa-solid fa-map-location-dot text-dicsys-cyan"></i> Geolocalización de Datos
+                    </h2>
+                    <span class="text-xs text-dicsys-text">Puntos interactivos en mapa</span>
+                </div>
+                <div class="flex-grow w-full rounded-lg overflow-hidden border border-gray-800" style="min-height: 280px;">
+                    <div id="map"></div>
+                </div>
+            </div>
+
+            <div class="bg-dicsys-card border border-gray-800 p-5 rounded-xl flex flex-col justify-between">
+                <div>
+                    <h2 class="text-base font-semibold text-white mb-3 flex items-center gap-2">
+                        <i class="fa-solid fa-wand-magic-sparkles text-dicsys-cyan"></i> Conclusiones e Insights AI
+                    </h2>
+                    <div id="insightsContainer" class="space-y-3 text-sm text-dicsys-text custom-scrollbar overflow-y-auto max-h-64 pr-2">
+                        <p class="italic text-xs">Cargando datos para generar conclusiones...</p>
+                    </div>
+                </div>
+                <div class="mt-4 pt-3 border-t border-gray-800 text-xs text-dicsys-text text-right">
+                    Generado automáticamente en tiempo real.
+                </div>
+            </div>
+        </div>
+
+        <div class="bg-dicsys-card border border-gray-800 rounded-xl p-5">
+            <div class="flex flex-wrap justify-between items-center gap-4 mb-4">
+                <h2 class="text-base font-semibold text-white flex items-center gap-2">
+                    <i class="fa-solid fa-table text-dicsys-cyan"></i> Detalle de Registros
+                </h2>
+                <input type="text" id="tableSearch" onkeyup="renderTable()" 
+                    placeholder="Buscar en la tabla..." 
+                    class="bg-dicsys-bg text-xs border border-gray-700 rounded-lg px-3 py-1.5 focus:outline-none focus:border-dicsys-cyan text-white w-64">
+            </div>
+            <div class="overflow-x-auto custom-scrollbar">
+                <table class="w-full text-left text-xs text-dicsys-text">
+                    <thead class="bg-dicsys-bg text-gray-300 uppercase font-semibold border-b border-gray-800">
+                        <tr id="tableHeader">
+                            </tr>
+                    </thead>
+                    <tbody id="tableBody" class="divide-y divide-gray-800">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+
+    </main>
+
+    <footer class="bg-dicsys-card border-t border-gray-800 py-3 px-6 text-center text-xs text-dicsys-text">
+        <p>Desarrollado con arquitectura Serverless local para <a href="https://www.dicsys.ai/es/index.html" target="_blank" class="text-dicsys-cyan hover:underline">DICSYS AI</a>. Procesamiento confidencial client-side.</p>
+    </footer>
+
+    <script>
+        let rawData = [];
+        let filteredData = [];
+        let headers = [];
+        let activeFilter = null;
+        let refreshInterval = null;
+
+        // Charts & Map instances
+        let barChartInstance = null;
+        let pieChartInstance = null;
+        let mapInstance = null;
+        let markersGroup = null;
+
+        // DICSYS Palette Colors
+        const dicsysColors = [
+            '#00E5FF', '#7000FF', '#2563EB', '#10B981', 
+            '#F59E0B', '#EC4899', '#8B5CF6', '#06B6D4'
+        ];
+
+        document.addEventListener("DOMContentLoaded", () => {
+            initMap();
+            loadSheetData();
+        });
+
+        // Parse Sheet ID from URL
+        function getSheetIdAndGid(url) {
+            const idMatch = url.match(/\/d\/([a-zA-Z0-9-_]+)/);
+            const gidMatch = url.match(/gid=([0-9]+)/);
+            return {
+                id: idMatch ? idMatch[1] : null,
+                gid: gidMatch ? gidMatch[1] : '0'
+            };
+        }
+
+        // Real-Time Sheet Fetching via GViz API
+        async function loadSheetData() {
+            const urlInput = document.getElementById('sheetUrl').value;
+            const { id, gid } = getSheetIdAndGid(urlInput);
+
+            if (!id) {
+                alert('URL de Google Sheet inválida. Revisa el enlace proporcionado.');
+                return;
+            }
+
+            updateStatus('Cargando...', 'amber');
+
+            const gvizUrl = `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:json&gid=${gid}`;
+
+            try {
+                const response = await fetch(gvizUrl);
+                const text = await response.text();
+                
+                // Extract JSON payload from Google GViz wrapper
+                const jsonText = text.substring(47, text.length - 2);
+                const json = JSON.parse(jsonText);
+
+                processGVizData(json);
+                updateStatus('Listo', 'emerald');
+            } catch (error) {
+                console.error('Error al cargar datos:', error);
+                updateStatus('Error', 'rose');
+            }
+        }
+
+        function processGVizData(json) {
+            headers = json.table.cols.map(c => c ? (c.label || c.id) : '');
+            
+            rawData = json.table.rows.map(row => {
+                let item = {};
+                row.c.forEach((cell, idx) => {
+                    const headerName = headers[idx] || `Col_${idx}`;
+                    item[headerName] = cell ? (cell.v !== null ? cell.v : cell.f) : '';
+                });
+                return item;
+            });
+
+            applyFiltersAndRender();
+        }
+
+        function applyFiltersAndRender() {
+            if (activeFilter) {
+                filteredData = rawData.filter(row => {
+                    return Object.values(row).some(val => String(val) === String(activeFilter));
+                });
+                document.getElementById('filterBar').classList.remove('hidden');
+                document.getElementById('filterLabel').innerText = activeFilter;
+            } else {
+                filteredData = [...rawData];
+                document.getElementById('filterBar').classList.add('hidden');
+            }
+
+            renderKPIs();
+            renderCharts();
+            renderMap();
+            renderInsights();
+            renderTable();
+        }
+
+        // Dynamically detect column types
+        function detectColumns() {
+            if (rawData.length === 0) return {};
+            const sample = rawData[0];
+            let numericCol = null;
+            let categoryCol = null;
+            let latCol = null;
+            let lngCol = null;
+
+            headers.forEach(h => {
+                const lower = h.toLowerCase();
+                if (!numericCol && (typeof sample[h] === 'number' || !isNaN(parseFloat(sample[h])))) {
+                    numericCol = h;
+                }
+                if (!latCol && (lower.includes('lat') || lower.includes('latitud'))) latCol = h;
+                if (!lngCol && (lower.includes('lng') || lower.includes('lon') || lower.includes('longitud'))) lngCol = h;
+            });
+
+            // Default category fallback
+            categoryCol = headers.find(h => typeof sample[h] === 'string' && h !== latCol && h !== lngCol) || headers[0];
+
+            return { numericCol, categoryCol, latCol, lngCol };
+        }
+
+        // Render KPIs
+        function renderKPIs() {
+            const { numericCol, categoryCol } = detectColumns();
+            
+            let total = 0;
+            let categories = new Set();
+
+            filteredData.forEach(row => {
+                if (numericCol && row[numericCol] !== undefined) {
+                    const val = parseFloat(row[numericCol]) || 0;
+                    total += val;
+                }
+                if (categoryCol && row[categoryCol]) {
+                    categories.add(row[categoryCol]);
+                }
+            });
+
+            const count = filteredData.length;
+            const avg = count > 0 ? (total / count) : 0;
+
+            document.getElementById('kpiTotal').innerText = `$${total.toLocaleString('es-AR', {minimumFractionDigits: 2})}`;
+            document.getElementById('kpiCount').innerText = count.toLocaleString('es-AR');
+            document.getElementById('kpiAvg').innerText = `$${avg.toLocaleString('es-AR', {minimumFractionDigits: 2})}`;
+            document.getElementById('kpiCategories').innerText = categories.size;
+        }
+
+        // Render Charts
+        function renderCharts() {
+            const { numericCol, categoryCol } = detectColumns();
+
+            // Grouping data
+            let groupMap = {};
+            filteredData.forEach(row => {
+                const key = row[categoryCol] || 'Otros';
+                const val = numericCol ? (parseFloat(row[numericCol]) || 1) : 1;
+                groupMap[key] = (groupMap[key] || 0) + val;
+            });
+
+            const labels = Object.keys(groupMap);
+            const values = Object.values(groupMap);
+
+            // Destroy existing instances
+            if (barChartInstance) barChartInstance.destroy();
+            if (pieChartInstance) pieChartInstance.destroy();
+
+            // Bar Chart
+            const ctxBar = document.getElementById('barChart').getContext('2d');
+            barChartInstance = new Chart(ctxBar, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: numericCol || 'Cantidad',
+                        data: values,
+                        backgroundColor: '#00E5FF',
+                        hoverBackgroundColor: '#7000FF',
+                        borderRadius: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    onClick: (e, elements) => {
+                        if (elements.length > 0) {
+                            const index = elements[0].index;
+                            setFilter(labels[index]);
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false }
+                    },
+                    scales: {
+                        x: { ticks: { color: '#94A3B8' }, grid: { color: '#1F2842' } },
+                        y: { ticks: { color: '#94A3B8' }, grid: { color: '#1F2842' } }
+                    }
+                }
+            });
+
+            // Pie/Doughnut Chart
+            const ctxPie = document.getElementById('pieChart').getContext('2d');
+            pieChartInstance = new Chart(ctxPie, {
+                type: 'doughnut',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        data: values,
+                        backgroundColor: dicsysColors,
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    onClick: (e, elements) => {
+                        if (elements.length > 0) {
+                            const index = elements[0].index;
+                            setFilter(labels[index]);
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            position: 'bottom',
+                            labels: { color: '#94A3B8', boxWidth: 12, font: { size: 10 } }
+                        }
+                    }
+                }
+            });
+        }
+
+        // Initialize and Render Leaflet Map
+        function initMap() {
+            mapInstance = L.map('map').setView([-34.6037, -58.3816], 4); // Default: Argentina
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                attribution: '&copy; OpenStreetMap &copy; CARTO',
+                subdomains: 'abcd',
+                maxZoom: 19
+            }).addTo(mapInstance);
+
+            markersGroup = L.layerGroup().addTo(mapInstance);
+        }
+
+        function renderMap() {
+            markersGroup.clearLayers();
+            const { latCol, lngCol, categoryCol, numericCol } = detectColumns();
+
+            if (!latCol || !lngCol) return;
+
+            let bounds = [];
+
+            filteredData.forEach(row => {
+                const lat = parseFloat(row[latCol]);
+                const lng = parseFloat(row[lngCol]);
+
+                if (!isNaN(lat) && !isNaN(lng)) {
+                    bounds.push([lat, lng]);
+                    const marker = L.circleMarker([lat, lng], {
+                        radius: 7,
+                        fillColor: '#00E5FF',
+                        color: '#7000FF',
+                        weight: 2,
+                        opacity: 1,
+                        fillOpacity: 0.8
+                    });
+
+                    marker.bindPopup(`
+                        <div style="color: #000; font-size: 12px;">
+                            <strong>${row[categoryCol] || 'Registro'}</strong><br/>
+                            ${numericCol ? `${numericCol}: ${row[numericCol]}` : ''}
+                        </div>
+                    `);
+
+                    marker.on('click', () => {
+                        if (categoryCol && row[categoryCol]) {
+                            setFilter(row[categoryCol]);
+                        }
+                    });
+
+                    markersGroup.addLayer(marker);
+                }
+            });
+
+            if (bounds.length > 0) {
+                mapInstance.fitBounds(bounds, { padding: [20, 20] });
+            }
+        }
+
+        // Generate Automated Conclusiones
+        function renderInsights() {
+            const container = document.getElementById('insightsContainer');
+            const { numericCol, categoryCol } = detectColumns();
+
+            if (filteredData.length === 0) {
+                container.innerHTML = `<p class="text-rose-400">No hay datos disponibles para el filtro actual.</p>`;
+                return;
+            }
+
+            let groupMap = {};
+            let totalVal = 0;
+
+            filteredData.forEach(row => {
+                const key = row[categoryCol] || 'Sin Categoría';
+                const val = numericCol ? (parseFloat(row[numericCol]) || 0) : 1;
+                groupMap[key] = (groupMap[key] || 0) + val;
+                totalVal += val;
+            });
+
+            const sorted = Object.entries(groupMap).sort((a, b) => b[1] - a[1]);
+            const topCategory = sorted[0] || ['N/A', 0];
+            const topPct = totalVal > 0 ? ((topCategory[1] / totalVal) * 100).toFixed(1) : 0;
+
+            container.innerHTML = `
+                <div class="p-3 bg-dicsys-bg rounded-lg border-l-4 border-dicsys-cyan">
+                    <p class="font-semibold text-white">Dominancia de Categoría</p>
+                    <p class="mt-1">La categoría líder es <span class="text-dicsys-cyan font-semibold">${topCategory[0]}</span>, representando el <span class="text-white font-bold">${topPct}%</span> del total acumulado.</p>
+                </div>
+
+                <div class="p-3 bg-dicsys-bg rounded-lg border-l-4 border-dicsys-purple">
+                    <p class="font-semibold text-white">Volumen de Transacciones</p>
+                    <p class="mt-1">Se están analizando actualmente <span class="text-dicsys-purple font-bold">${filteredData.length}</span> registros individuales.</p>
+                </div>
+
+                <div class="p-3 bg-dicsys-bg rounded-lg border-l-4 border-blue-500">
+                    <p class="font-semibold text-white">Distribución de Mercado</p>
+                    <p class="mt-1">Existen <span class="text-blue-400 font-bold">${sorted.length}</span> segmentos activos detectados en la visualización.</p>
+                </div>
+            `;
+        }
+
+        // Render Data Table
+        function renderTable() {
+            const tableHeader = document.getElementById('tableHeader');
+            const tableBody = document.getElementById('tableBody');
+            const searchTerm = document.getElementById('tableSearch').value.toLowerCase();
+
+            // Render Headers
+            tableHeader.innerHTML = headers.map(h => `<th class="py-3 px-4">${h}</th>`).join('');
+
+            // Filter rows by search input
+            const displayRows = filteredData.filter(row => {
+                return Object.values(row).some(val => String(val).toLowerCase().includes(searchTerm));
+            });
+
+            // Render Rows (Limit to 50 for performance)
+            tableBody.innerHTML = displayRows.slice(0, 50).map(row => {
+                return `<tr class="hover:bg-dicsys-cardHover transition">
+                    ${headers.map(h => `<td class="py-2.5 px-4">${row[h] !== undefined ? row[h] : ''}</td>`).join('')}
+                </tr>`;
+            }).join('');
+        }
+
+        // Interactive Filtering Logic
+        function setFilter(value) {
+            activeFilter = value;
+            applyFiltersAndRender();
+        }
+
+        function resetFilters() {
+            activeFilter = null;
+            applyFiltersAndRender();
+        }
+
+        // Auto Refresh Logic
+        function toggleAutoRefresh() {
+            const isChecked = document.getElementById('autoRefresh').checked;
+            if (isChecked) {
+                refreshInterval = setInterval(loadSheetData, 10000);
+            } else {
+                clearInterval(refreshInterval);
+            }
+        }
+
+        // Status Badge UI
+        function updateStatus(text, color) {
+            const badge = document.getElementById('statusBadge');
+            const colors = {
+                emerald: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+                amber: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+                rose: 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+            };
+            badge.className = `px-2.5 py-1 rounded-full text-xs font-semibold border flex items-center gap-1.5 ${colors[color]}`;
+            badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-${color}-400 animate-pulse"></span> ${text}`;
+        }
+    </script>
+</body>
+</html>
